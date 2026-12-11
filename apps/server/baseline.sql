@@ -35,6 +35,7 @@ CREATE TABLE "DayEntry" (
     "date" DATETIME NOT NULL,
     "mood" TEXT,
     "photo" TEXT,
+    "focus" TEXT,
     "songInfoId" TEXT,
     CONSTRAINT "DayEntry_songInfoId_fkey" FOREIGN KEY ("songInfoId") REFERENCES "SongInfo" ("id") ON DELETE SET NULL ON UPDATE CASCADE
 );

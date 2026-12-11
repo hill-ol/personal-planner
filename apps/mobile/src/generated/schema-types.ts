@@ -141,6 +141,7 @@ export type CreateWeeklyRecapInput = {
 export type DayEntry = {
   __typename?: 'DayEntry';
   date: Scalars['DateTime']['output'];
+  focus?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
   mood?: Maybe<Mood>;
   photo?: Maybe<Scalars['String']['output']>;
@@ -226,6 +227,7 @@ export type Mutation = {
   createWeeklyRecap: WeeklyRecap;
   deleteItem: Scalars['Boolean']['output'];
   logHabitProgress: Habit;
+  setDayFocus: DayEntry;
   updateItemStatus: Item;
 };
 
@@ -277,6 +279,12 @@ export type MutationLogHabitProgressArgs = {
 };
 
 
+export type MutationSetDayFocusArgs = {
+  date: Scalars['DateTime']['input'];
+  focus: Scalars['String']['input'];
+};
+
+
 export type MutationUpdateItemStatusArgs = {
   id: Scalars['ID']['input'];
   status: ItemStatus;
@@ -294,6 +302,7 @@ export type Query = {
   assignments: Array<Assignment>;
   courses: Array<Course>;
   dayEntries: Array<DayEntry>;
+  dayEntry?: Maybe<DayEntry>;
   deadlines: Array<Deadline>;
   habits: Array<Habit>;
   items: Array<Item>;
@@ -301,6 +310,11 @@ export type Query = {
   persons: Array<Person>;
   socialEvents: Array<SocialEvent>;
   weeklyRecaps: Array<WeeklyRecap>;
+};
+
+
+export type QueryDayEntryArgs = {
+  date: Scalars['DateTime']['input'];
 };
 
 

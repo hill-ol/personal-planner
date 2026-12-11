@@ -29,18 +29,19 @@ export function toRecurrenceInput(days: Weekday[]): CreateRecurrenceInput | unde
 }
 
 type RecurrencePickerProps = {
+    label?: string;
     value: Weekday[];
     onChange: (days: Weekday[]) => void;
 };
 
-export function RecurrencePicker({ value, onChange }: RecurrencePickerProps) {
+export function RecurrencePicker({ label = 'RECURRENCES', value, onChange }: RecurrencePickerProps) {
     function toggleDay(day: Weekday) {
         onChange(value.includes(day) ? value.filter((existing) => existing !== day) : [...value, day]);
     }
 
     return (
         <View style={styles.container}>
-            <Text style={styles.label}>RECURRENCES</Text>
+            <Text style={styles.label}>{label}</Text>
             <View style={styles.pillRow}>
                 {WEEKDAYS.map((day) => {
                     const selected = value.includes(day.value);

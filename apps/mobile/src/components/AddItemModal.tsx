@@ -10,7 +10,7 @@ import {
     Platform,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { SegmentedControl } from './SegmentedControl';
 import { DatePicker } from './DatePicker';
 import { colors, fonts, typography } from '@/constants/theme';
@@ -25,8 +25,16 @@ import {
     DEADLINE_CATEGORIES,
     ITEM_NAME_PLACEHOLDERS,
     ITEM_TYPE_TABS,
+    ITEM_TYPE_LABELS,
     itemTypeLabel,
 } from '@/constants/itemOptions';
+import { AddItemFooter } from '@/components/AddItemFooter';
+import { AddCourseModal } from './AddCourseModal';
+import { useMutation } from '@apollo/client/react';
+import { CreateItemDocument } from '@/generated/graphql';
+import type { CreateItemInput } from '@/generated/schema-types';
+import { toRecurrenceInput } from './RecurrencePicker';
+import { combineDateAndTime, toIsoDate } from '@/lib/datetime';
 
 type ItemTypeTab = ItemType;
 
@@ -35,10 +43,25 @@ const INITIAL_TIME: TimeValue = { hour: 8, minute: 30, period: 'AM' };
 type AddItemModalProps = {
     visible: boolean;
     onClose: () => void;
+    onSubmitSuccess: () => void;
+    initialType?: ItemTypeTab;
 };
 
-export function AddItemModal({ visible, onClose }: AddItemModalProps) {
-    const [type, setType] = useState<ItemTypeTab>('TASK');
+export function AddItemModal({ visible, onClose, onSubmitSuccess, initialType = 'TASK' }: AddItemModalProps) {
+    return (
+        <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+            <AddItemForm onClose={onClose} onSubmitSuccess={onSubmitSuccess} initialType={initialType} />
+        </Modal>
+    );
+}
+
+type AddItemFormProps = Omit<AddItemModalProps, 'visible' | 'initialType'> & {
+    initialType: ItemTypeTab;
+};
+
+// Modal unmounts its children while hidden, so this form starts fresh on every open.
+function AddItemForm({ onClose, onSubmitSuccess, initialType }: AddItemFormProps) {
+    const [type, setType] = useState<ItemTypeTab>(initialType);
     const [name, setName] = useState('');
     const [date, setDate] = useState<string | null>(null);
     const [hasTime, setHasTime] = useState(true);
@@ -46,34 +69,72 @@ export function AddItemModal({ visible, onClose }: AddItemModalProps) {
     const [inviteeIds, setInviteeIds] = useState<string[]>([]);
     const [category, setCategory] = useState<string | null>(null);
     const [courseId, setCourseId] = useState<string | null>(null);
-    // Empty means "does not recur" -- see toRecurrenceInput.
+    // Empty means does not recur
     const [recurrenceDays, setRecurrenceDays] = useState<Weekday[]>([]);
+    const [submitError, setSubmitError] = useState<string | null>(null);
+    const [addCourseVisible, setAddCourseVisible] = useState(false);
+    const [createItem, { loading: submitting }] = useMutation(CreateItemDocument);
 
-    // Reset on open rather than on close, so every dismissal path -- the close
-    // button, the Android back button, and iOS swipe-to-dismiss -- lands on a
-    // clean form next time.
-    useEffect(() => {
-        if (!visible) return;
-        setType('TASK');
-        setName('');
-        setDate(null);
-        setHasTime(true);
-        setTime(INITIAL_TIME);
-        setInviteeIds([]);
-        setCategory(null);
-        setCourseId(null);
-        setRecurrenceDays([]);
-    }, [visible]);
-
-    // Deadline and Assignment use different category enums, so a value picked
-    // under one tab is meaningless under the other.
     function handleTypeChange(nextType: ItemTypeTab) {
         setType(nextType);
         setCategory(null);
     }
 
+    async function handleSubmit() {
+        if (!name.trim()) {
+            setSubmitError('Give it a name first.');
+            return;
+        }
+
+        const startDate = toIsoDate(date);
+        const base = {
+            name: name.trim(),
+            startDate,
+            time: hasTime ? combineDateAndTime(startDate, time) : null,
+            status: 'PENDING' as const,
+            type,
+            recurrence: toRecurrenceInput(recurrenceDays),
+        };
+
+        let input: CreateItemInput;
+
+        if (type === 'DEADLINE') {
+            // Looking the id up in the typed option list both validates it and
+            // narrows it to DeadlineCategory, so an AssignmentType value could
+            // never reach the server as a category.
+            const selected = DEADLINE_CATEGORIES.find((option) => option.id === category);
+            if (!selected) {
+                setSubmitError('Pick a category.');
+                return;
+            }
+            input = { ...base, deadlineDetails: { category: selected.id } };
+        } else if (type === 'ASSIGNMENT') {
+            const selected = ASSIGNMENT_TYPES.find((option) => option.id === category);
+            if (!selected) {
+                setSubmitError('Pick a category.');
+                return;
+            }
+            input = { ...base, assignmentDetails: { assignmentType: selected.id, courseId } };
+        } else if (type === 'SOCIAL_EVENT') {
+            // TODO: the Event tab needs its own end-date picker. Reusing the
+            // start date makes every event zero-length.
+            input = { ...base, socialEventDetails: { endDate: startDate, inviteeIds } };
+        } else {
+            input = base;
+        }
+
+        setSubmitError(null);
+        try {
+            await createItem({ variables: { input } });
+            onSubmitSuccess();
+            onClose();
+        } catch {
+            setSubmitError("Couldn't save that. Please try again.");
+        }
+    }
+
     return (
-        <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+        <>
             {/* iOS needs an explicit behavior; on Android the view's presence
                 is enough, per Expo's keyboard-handling guide. */}
             <KeyboardAvoidingView
@@ -128,12 +189,24 @@ export function AddItemModal({ visible, onClose }: AddItemModalProps) {
                         <CourseDropdown
                             selectedId={courseId}
                             onSelect={setCourseId}
-                            onAddNew={() => console.log('open new course modal')}
+                            onAddNew={() => setAddCourseVisible(true)}
                         />
                     )}
+                    {submitError && <Text style={styles.submitError}>{submitError}</Text>}
+                    <AddItemFooter
+                        typeLabel={ITEM_TYPE_LABELS[type]}
+                        onCancel={onClose}
+                        onSubmit={handleSubmit}
+                        submitting={submitting}
+                    />
                 </ScrollView>
             </KeyboardAvoidingView>
-        </Modal>
+            <AddCourseModal
+                visible={addCourseVisible}
+                onClose={() => setAddCourseVisible(false)}
+                onSubmitSuccess={setCourseId}
+            />
+        </>
     );
 }
 
@@ -158,6 +231,15 @@ const styles = StyleSheet.create({
         borderRadius: 999,
         backgroundColor: colors.surfaceBorder,
         marginTop: 20,
+    },
+    submitError: {
+        ...typography.cardBody,
+        fontSize: 14,
+        color: colors.formHeaders,
+        backgroundColor: colors.textInputShade,
+        borderRadius: 12,
+        paddingHorizontal: 16,
+        paddingVertical: 12,
     },
     titleRow: {
         flexDirection: 'row',

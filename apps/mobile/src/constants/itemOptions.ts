@@ -41,3 +41,29 @@ export const ITEM_NAME_PLACEHOLDERS: Record<ItemType, string> = {
     ASSIGNMENT: 'What needs to get done?',
     DEADLINE: "What's due?",
 };
+
+export const COURSE_ICONS = [
+    'book-open',
+    'book',
+    'edit-3',
+    'cpu',
+    'code',
+    'globe',
+    'pie-chart',
+    'bar-chart-2',
+    'music',
+    'camera',
+    'feather',
+    'activity',
+    'briefcase',
+    'compass',
+    'layers',
+    'monitor',
+] as const;
+
+export const ITEM_TYPE_LABELS: Record<ItemType, string> = {
+    TASK: 'Task',
+    SOCIAL_EVENT: 'Event',
+    ASSIGNMENT: 'Work',
+    DEADLINE: 'Deadline',
+};

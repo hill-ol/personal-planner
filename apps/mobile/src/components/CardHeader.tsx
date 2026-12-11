@@ -6,6 +6,8 @@ export type CardHeaderProps = {
     title: string;
     action?: {
         onPress: () => void;
+        icon?: keyof typeof Feather.glyphMap;
+        accessibilityLabel?: string;
     };
 };
 
@@ -14,8 +16,13 @@ export function CardHeader({ title, action }: CardHeaderProps) {
         <View style={styles.row}>
             <Text style={styles.title}>{title}</Text>
             {action && (
-                <TouchableOpacity onPress={action.onPress} hitSlop={8}>
-                    <Feather name="plus" size={18} color={colors.primary} />
+                <TouchableOpacity
+                    onPress={action.onPress}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={action.accessibilityLabel ?? `Add to ${title}`}
+                >
+                    <Feather name={action.icon ?? 'plus'} size={18} color={colors.primary} />
                 </TouchableOpacity>
             )}
         </View>

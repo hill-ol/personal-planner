@@ -20,4 +20,5 @@ type DayEntry {
     mood: Mood
     songOfTheDay: SongInfo
     photo: String
+    focus: String
 }

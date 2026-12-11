@@ -211,6 +211,7 @@ model DayEntry {
   date       DateTime
   mood       Mood?
   photo      String?
+  focus      String?
 
   songInfoId String?   @unique
   songInfo   SongInfo? @relation(fields: [songInfoId], references: [id])

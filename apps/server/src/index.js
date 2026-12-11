@@ -119,6 +119,16 @@ function toDayKey(value) {
     return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 }
 
+function findDayEntry(date) {
+    const start = toDayKey(date);
+    const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+    return prisma.dayEntry.findFirst({
+        where: { date: { gte: start, lt: end } },
+        orderBy: { date: 'asc' },
+        include: { songInfo: true },
+    });
+}
+
 function completionQualifies(completion, targetQuantity) {
     if (targetQuantity == null) return true;
     return completion.quantity != null && completion.quantity >= targetQuantity;
@@ -222,6 +232,7 @@ const resolvers = {
         courses: () => prisma.course.findMany({ include: { recurrence: true } }),
         persons: () => prisma.person.findMany(),
         dayEntries: () => prisma.dayEntry.findMany({ include: { songInfo: true } }),
+        dayEntry: (_parent, args) => findDayEntry(args.date),
         weeklyRecaps: () =>
             prisma.weeklyRecap.findMany({ include: { songInfo: true, highlights: true } }),
         achievements: () => prisma.achievement.findMany(),
@@ -332,6 +343,20 @@ const resolvers = {
                     },
                 },
                 include: { recurrence: true },
+            });
+        },
+        setDayFocus: async (_parent, args) => {
+            const existing = await findDayEntry(args.date);
+            if (existing) {
+                return prisma.dayEntry.update({
+                    where: { id: existing.id },
+                    data: { focus: args.focus },
+                    include: { songInfo: true },
+                });
+            }
+            return prisma.dayEntry.create({
+                data: { date: toDayKey(args.date), focus: args.focus },
+                include: { songInfo: true },
             });
         },
         createDayEntry: (_parent, args) => {

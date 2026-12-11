@@ -1,23 +1,49 @@
-import { ScrollView, StyleSheet, Text } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text } from 'react-native';
 import { useState } from 'react';
 import { useMutation, useQuery} from '@apollo/client/react';
-import { DashboardDataDocument, UpdateItemStatusDocument } from '@/generated/graphql';
+import { DashboardDataDocument, SetDayFocusDocument, UpdateItemStatusDocument } from '@/generated/graphql';
+import type { ItemType } from '@/generated/schema-types';
 import { TodaysFocusCard } from '@/components/TodaysFocusCard';
 import { TasksCard } from '@/components/TasksCard';
 import { CoursesCard } from '@/components/CoursesCard';
 import { DeadlinesCard } from '@/components/DeadlinesCard';
 import { colors, typography } from '@/constants/theme';
 import { AddItemModal } from "@/components/AddItemModal";
+import { AddCourseModal } from '@/components/AddCourseModal';
+import { DashboardSkeleton } from '@/components/DashboardSkeleton';
+import { toIsoDate } from '@/lib/datetime';
 
 export default function Dashboard() {
-    const { data, loading, error, refetch } = useQuery(DashboardDataDocument);
+    const [today] = useState(() => toIsoDate(null));
+    const { data, loading, error, refetch } = useQuery(DashboardDataDocument, { variables: { today } });
     const [updateItemStatus] = useMutation(UpdateItemStatusDocument);
+    const [setDayFocus] = useMutation(SetDayFocusDocument, {
+        refetchQueries: ['DashboardData'],
+        awaitRefetchQueries: true,
+    });
     const [addItemVisible, setAddItemVisible] = useState(false);
+    const [addItemType, setAddItemType] = useState<ItemType>('TASK');
+    const [addCourseVisible, setAddCourseVisible] = useState(false);
     const [toggleError, setToggleError] = useState<string | null>(null);
+    const [refreshing, setRefreshing] = useState(false);
 
-    if (loading) return <Text>Loading...</Text>;
-    if (error) return <Text>Something went wrong: {error.message}</Text>;
-    if (!data) return <Text>No data available.</Text>;
+    async function handleRefresh() {
+        setRefreshing(true);
+        try {
+            await refetch();
+            setToggleError(null);
+        } catch {
+            setToggleError("Couldn't refresh. Pull to try again.");
+        } finally {
+            setRefreshing(false);
+        }
+    }
+
+    if (!data) {
+        if (loading) return <DashboardSkeleton />;
+        if (error) return <Text>Something went wrong: {error.message}</Text>;
+        return <Text>No data available.</Text>;
+    }
 
     const tasks = data.items
         .filter((item) => item.__typename === 'Task')
@@ -29,32 +55,52 @@ export default function Dashboard() {
         const task = tasks.find((t) => t.id === id);
         if (!task) return;
 
+        const status = task.isDone ? 'PENDING' : 'DONE';
         setToggleError(null);
         try {
             await updateItemStatus({
-                variables: { id, status: task.isDone ? 'PENDING' : 'DONE' },
+                variables: { id, status },
+                optimisticResponse: { updateItemStatus: { __typename: 'Task', id, status } },
             });
-            await refetch();
         } catch {
             setToggleError("Couldn't update that task. Pull to retry.");
         }
     }
 
-    function openAddItem() {
+    function openAddItem(type: ItemType) {
+        setAddItemType(type);
         setAddItemVisible(true);
     }
 
+    async function handleSaveFocus(focus: string) {
+        await setDayFocus({ variables: { date: today, focus } });
+    }
+
     return (
-        <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-            <AddItemModal visible={addItemVisible} onClose={() => setAddItemVisible(false)} />
-            {toggleError && <Text style={styles.errorBanner}>{toggleError}</Text>}
-            <TodaysFocusCard
-                focus="Complete the Q3 financial review and send the draft to the board. This is the main blocking task for the week."
-                onEdit={() => {}}
+        <ScrollView
+            style={styles.screen}
+            contentContainerStyle={styles.content}
+            refreshControl={
+                <RefreshControl
+                    refreshing={refreshing}
+                    onRefresh={handleRefresh}
+                    tintColor={colors.primary}
+                    colors={[colors.primary]}
+                />
+            }
+        >
+            <AddItemModal
+                visible={addItemVisible}
+                initialType={addItemType}
+                onClose={() => setAddItemVisible(false)}
+                onSubmitSuccess={refetch}
             />
-            <TasksCard tasks={tasks} onToggleTask={handleToggleTask} onAdd={openAddItem} />
-            <CoursesCard courses={data.courses} onAdd={openAddItem} />
-            <DeadlinesCard deadlines={deadlines} onAdd={openAddItem} />
+            <AddCourseModal visible={addCourseVisible} onClose={() => setAddCourseVisible(false)} />
+            {toggleError && <Text style={styles.errorBanner}>{toggleError}</Text>}
+            <TodaysFocusCard focus={data.dayEntry?.focus || null} onSave={handleSaveFocus} />
+            <TasksCard tasks={tasks} onToggleTask={handleToggleTask} onAdd={() => openAddItem('TASK')} />
+            <CoursesCard courses={data.courses} onAdd={() => setAddCourseVisible(true)} />
+            <DeadlinesCard deadlines={deadlines} onAdd={() => openAddItem('DEADLINE')} />
         </ScrollView>
     );
 }

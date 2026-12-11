@@ -9,17 +9,18 @@ export type TimeValue = {
 };
 
 type TimePickerProps = {
+    label?: string;
     hasTime: boolean;
     onToggle: (hasTime: boolean) => void;
     value: TimeValue;
     onChange: (value: TimeValue) => void;
 };
 
-export function TimePicker({ hasTime, onToggle, value, onChange }: TimePickerProps) {
+export function TimePicker({ label = 'START TIME', hasTime, onToggle, value, onChange }: TimePickerProps) {
     return (
         <View style={styles.container}>
             <View style={styles.header}>
-                <Text style={styles.label}>START TIME</Text>
+                <Text style={styles.label}>{label}</Text>
                 <Switch value={hasTime} onValueChange={onToggle} trackColor={{ true: colors.primary }} />
             </View>
             {hasTime && (

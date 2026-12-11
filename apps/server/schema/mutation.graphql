@@ -10,6 +10,7 @@ type Mutation {
     updateItemStatus(id: ID!, status: ItemStatus!): Item!
     deleteItem(id: ID!): Boolean!
     logHabitProgress(habitId: ID!, date: DateTime!, quantity: Int): Habit!
+    setDayFocus(date: DateTime!, focus: String!): DayEntry!
 }
 
 ## Persons

@@ -1,4 +1,8 @@
-query DashboardData {
+query DashboardData($today: DateTime!) {
+    dayEntry(date: $today) {
+        id
+        focus
+    }
     items {
         id
         name
@@ -15,8 +19,30 @@ query DashboardData {
     }
 }
 
+mutation CreateItem($input: CreateItemInput!) {
+    createItem(input: $input) {
+        id
+    }
+}
+
+mutation SetDayFocus($date: DateTime!, $focus: String!) {
+    setDayFocus(date: $date, focus: $focus) {
+        id
+        focus
+    }
+}
+
+mutation CreateCourse($input: CreateCourseInput!) {
+    createCourse(input: $input) {
+        id
+        name
+        icon
+    }
+}
+
 mutation UpdateItemStatus($id: ID!, $status: ItemStatus!) {
     updateItemStatus(id: $id, status: $status) {
+        __typename
         id
         status
     }

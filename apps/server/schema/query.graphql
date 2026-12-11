@@ -3,6 +3,7 @@ type Query {
     courses: [Course!]!
     persons: [Person!]!
     dayEntries: [DayEntry!]!
+    dayEntry(date: DateTime!): DayEntry
     weeklyRecaps: [WeeklyRecap!]!
     assignments: [Assignment!]!
     deadlines: [Deadline!]!
