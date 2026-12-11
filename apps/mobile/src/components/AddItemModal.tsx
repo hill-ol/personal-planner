@@ -35,6 +35,7 @@ import { CreateItemDocument } from '@/generated/graphql';
 import type { CreateItemInput } from '@/generated/schema-types';
 import { toRecurrenceInput } from './RecurrencePicker';
 import { combineDateAndTime, toIsoDate } from '@/lib/datetime';
+import { EventEndPicker, INITIAL_EVENT_END, toEventEndDate, type EventEnd } from './EventEndPicker';
 
 type ItemTypeTab = ItemType;
 
@@ -67,6 +68,7 @@ function AddItemForm({ onClose, onSubmitSuccess, initialType }: AddItemFormProps
     const [hasTime, setHasTime] = useState(true);
     const [time, setTime] = useState<TimeValue>(INITIAL_TIME);
     const [inviteeIds, setInviteeIds] = useState<string[]>([]);
+    const [eventEnd, setEventEnd] = useState<EventEnd>(INITIAL_EVENT_END);
     const [category, setCategory] = useState<string | null>(null);
     const [courseId, setCourseId] = useState<string | null>(null);
     // Empty means does not recur
@@ -116,9 +118,12 @@ function AddItemForm({ onClose, onSubmitSuccess, initialType }: AddItemFormProps
             }
             input = { ...base, assignmentDetails: { assignmentType: selected.id, courseId } };
         } else if (type === 'SOCIAL_EVENT') {
-            // TODO: the Event tab needs its own end-date picker. Reusing the
-            // start date makes every event zero-length.
-            input = { ...base, socialEventDetails: { endDate: startDate, inviteeIds } };
+            const endDate = toEventEndDate(eventEnd, startDate);
+            if (new Date(endDate) < new Date(base.time ?? startDate)) {
+                setSubmitError('The event has to end after it starts.');
+                return;
+            }
+            input = { ...base, socialEventDetails: { endDate, inviteeIds } };
         } else {
             input = base;
         }
@@ -174,6 +179,7 @@ function AddItemForm({ onClose, onSubmitSuccess, initialType }: AddItemFormProps
                     />
                     <DatePicker value={date} onChange={setDate} />
                     <TimePicker hasTime={hasTime} onToggle={setHasTime} value={time} onChange={setTime} />
+                    {type === 'SOCIAL_EVENT' && <EventEndPicker value={eventEnd} onChange={setEventEnd} /> }
                     <RecurrencePicker value={recurrenceDays} onChange={setRecurrenceDays} />
                     {type === 'SOCIAL_EVENT' && (
                         <InviteePicker selectedIds={inviteeIds} onChange={setInviteeIds} />
