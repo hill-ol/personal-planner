@@ -14,6 +14,7 @@ const { PrismaClient } = pkg;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+const DEFAULT_PORT = 4001;
 const API_KEY = process.env.API_KEY;
 if (!API_KEY) {
     throw new Error('API_KEY is not set. Refusing to start with authentication disabled.');
@@ -31,17 +32,19 @@ const typeDefsArray = loadFilesSync(path.join(__dirname, '../schema'), {
 
 const typeDefs = mergeTypeDefs(typeDefsArray);
 
+function badInput(message) {
+    return new GraphQLError(message, {
+        extensions: { code: 'BAD_USER_INPUT', http: { status: 400 } },
+    });
+}
+
 function parseIsoDate(value, typeName) {
     if (typeof value !== 'string') {
-        throw new GraphQLError(`${typeName} must be an ISO-8601 string.`, {
-            extensions: { code: 'BAD_USER_INPUT' },
-        });
+        throw badInput(`${typeName} must be an ISO-8601 string.`);
     }
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) {
-        throw new GraphQLError(`${typeName} cannot represent an invalid date: ${value}`, {
-            extensions: { code: 'BAD_USER_INPUT' },
-        });
+        throw badInput(`${typeName} cannot represent an invalid date: ${value}`);
     }
     return date;
 }
@@ -62,9 +65,7 @@ function isoScalar(name, description) {
         },
         parseLiteral(ast) {
             if (ast.kind !== Kind.STRING) {
-                throw new GraphQLError(`${name} must be an ISO-8601 string.`, {
-                    extensions: { code: 'BAD_USER_INPUT' },
-                });
+                throw badInput(`${name} must be an ISO-8601 string.`);
             }
             return parseIsoDate(ast.value, name);
         },
@@ -78,17 +79,36 @@ function notFound(what, id) {
 }
 
 function missingDetails(type, field) {
-    return new GraphQLError(`\`${field}\` is required when type is ${type}.`, {
-        extensions: { code: 'BAD_USER_INPUT', http: { status: 400 } },
-    });
+    return badInput(`\`${field}\` is required when type is ${type}.`);
 }
 
-function toRecurrenceCreateData(recurrenceInput) {
+async function findOrThrow(model, label, id, options = {}) {
+    const record = await prisma[model].findUnique({ where: { id }, ...options });
+    if (!record) throw notFound(label, id);
+    return record;
+}
+
+async function deleteWithRecurrence(model, id) {
+    const record = await prisma[model].findUnique({ where: { id } });
+    if (!record) return false;
+
+    await prisma.$transaction(async (tx) => {
+        await tx[model].delete({ where: { id } });
+        // recurrenceId is SET NULL on delete, so the recurrence row would otherwise linger.
+        if (record.recurrenceId) {
+            await tx.recurrence.delete({ where: { id: record.recurrenceId } });
+        }
+    });
+
+    return true;
+}
+
+function recurrenceCreate(recurrenceInput) {
     return {
-        ...recurrenceInput,
-        daysOfWeek: recurrenceInput.daysOfWeek
-            ? JSON.stringify(recurrenceInput.daysOfWeek)
-            : null,
+        create: {
+            ...recurrenceInput,
+            daysOfWeek: recurrenceInput.daysOfWeek ? JSON.stringify(recurrenceInput.daysOfWeek) : null,
+        },
     };
 }
 
@@ -98,22 +118,64 @@ const ITEM_INCLUDE = {
     socialEvent: { include: { invitees: true } },
     recurrence: true,
 };
+const HABIT_INCLUDE = { recurrence: true, completions: true };
+const COURSE_INCLUDE = { recurrence: true };
+const DAY_ENTRY_INCLUDE = { songInfo: true };
+const RECAP_INCLUDE = { songInfo: true, highlights: true };
 
-// A Task has no subtype row, so its spreads are no-ops and nothing extra is added.
+const ITEM_TYPENAMES = {
+    ASSIGNMENT: 'Assignment',
+    DEADLINE: 'Deadline',
+    SOCIAL_EVENT: 'SocialEvent',
+    TASK: 'Task',
+};
+
+function itemDetailsData(type, input, op) {
+    if (type === 'ASSIGNMENT') {
+        if (!input.assignmentDetails) throw missingDetails(type, 'assignmentDetails');
+        return { assignment: { [op]: input.assignmentDetails } };
+    }
+    if (type === 'DEADLINE') {
+        if (!input.deadlineDetails) throw missingDetails(type, 'deadlineDetails');
+        return { deadline: { [op]: input.deadlineDetails } };
+    }
+    if (type === 'SOCIAL_EVENT') {
+        const details = input.socialEventDetails;
+        if (!details) throw missingDetails(type, 'socialEventDetails');
+        const invitees = (details.inviteeIds ?? []).map((id) => ({ id }));
+        return {
+            socialEvent: {
+                [op]: {
+                    endDate: details.endDate,
+                    location: details.location,
+                    invitees: op === 'create' ? { connect: invitees } : { set: invitees },
+                },
+            },
+        };
+    }
+    return {};
+}
+
 function flattenItem(item) {
     return { ...item, ...item.assignment, ...item.deadline, ...item.socialEvent };
 }
 
-// Subtype tables carry only their own columns, so the base Item fields
-// (name/startDate/status/...) have to be merged back in.
 function flattenSubtype(row) {
     return { ...row.item, ...row };
 }
 
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
+async function findSubtypes(model, extraInclude = {}) {
+    const rows = await prisma[model].findMany({
+        include: { item: { include: { recurrence: true } }, ...extraInclude },
+    });
+    return rows.map(flattenSubtype);
+}
 
-// One calendar day == one completion, so completeHabit and logHabitProgress
-// converge on the same row instead of each writing a distinct timestamp.
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const DAYS_PER_WEEK = 7;
+const DAYS_PER_MONTH = 30;
+
+// Habit completions and day entries are keyed by UTC day.
 function toDayKey(value) {
     const date = value instanceof Date ? value : new Date(value);
     return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
@@ -121,11 +183,11 @@ function toDayKey(value) {
 
 function findDayEntry(date) {
     const start = toDayKey(date);
-    const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+    const end = new Date(start.getTime() + MS_PER_DAY);
     return prisma.dayEntry.findFirst({
         where: { date: { gte: start, lt: end } },
         orderBy: { date: 'asc' },
-        include: { songInfo: true },
+        include: DAY_ENTRY_INCLUDE,
     });
 }
 
@@ -134,24 +196,18 @@ function completionQualifies(completion, targetQuantity) {
     return completion.quantity != null && completion.quantity >= targetQuantity;
 }
 
-// How many days may separate two completions before the streak breaks.
-// MONTHLY is approximated at 30 days. Accepted limitation: real calendar-month
-// arithmetic would only shift a MONTHLY streak by a day or so around month
-// boundaries. DAILY and WEEKLY -- everything this app actually schedules -- are exact.
 function periodLengthInDays(recurrence) {
     const interval = recurrence?.interval ?? 1;
     switch (recurrence?.frequency) {
         case 'WEEKLY':
-            return 7 * interval;
+            return DAYS_PER_WEEK * interval;
         case 'MONTHLY':
-            return 30 * interval;
+            return DAYS_PER_MONTH * interval;
         default:
             return interval;
     }
 }
 
-// Derived from the full completion history rather than incremented, so
-// double-logging cannot inflate a streak and a missed period breaks it.
 function computeStreaks(habit) {
     const period = periodLengthInDays(habit.recurrence);
     const days = [
@@ -184,13 +240,8 @@ function computeStreaks(habit) {
     return { currentStreak, longestStreak };
 }
 
-// The stored currentStreak is only correct as of the last write. Between writes
-// a streak can lapse purely through inactivity, so it is re-checked on read:
-// if the newest completion is older than one full period, the run is over.
-// A lapse within the period is not a break -- with DAILY, a completion yesterday
-// still counts today, because today is not over yet.
+// The stored streak can lapse through inactivity between writes, so it is re-checked on read.
 function effectiveCurrentStreak(habit, now = new Date()) {
-    // Fall back to the stored value if the caller did not load completions.
     if (!Array.isArray(habit.completions)) return habit.currentStreak;
 
     const qualifying = habit.completions.filter((completion) =>
@@ -209,18 +260,14 @@ function effectiveCurrentStreak(habit, now = new Date()) {
 }
 
 async function syncHabitStreaks(habitId) {
-    const habit = await prisma.habit.findUnique({
-        where: { id: habitId },
-        include: { recurrence: true, completions: true },
-    });
-    if (!habit) throw notFound('Habit', habitId);
+    const habit = await findOrThrow('habit', 'Habit', habitId, { include: HABIT_INCLUDE });
 
     const { currentStreak, longestStreak } = computeStreaks(habit);
 
     return prisma.habit.update({
         where: { id: habitId },
         data: { currentStreak, longestStreak },
-        include: { recurrence: true, completions: true },
+        include: HABIT_INCLUDE,
     });
 }
 
@@ -228,32 +275,16 @@ const resolvers = {
     DateTime: isoScalar('DateTime', 'An ISO-8601 date-time string.'),
     Time: isoScalar('Time', 'An ISO-8601 date-time string carrying a time of day.'),
     Query: {
-        habits: () => prisma.habit.findMany({ include: { recurrence: true, completions: true } }),
-        courses: () => prisma.course.findMany({ include: { recurrence: true } }),
+        habits: () => prisma.habit.findMany({ include: HABIT_INCLUDE }),
+        courses: () => prisma.course.findMany({ include: COURSE_INCLUDE }),
         persons: () => prisma.person.findMany(),
-        dayEntries: () => prisma.dayEntry.findMany({ include: { songInfo: true } }),
+        dayEntries: () => prisma.dayEntry.findMany({ include: DAY_ENTRY_INCLUDE }),
         dayEntry: (_parent, args) => findDayEntry(args.date),
-        weeklyRecaps: () =>
-            prisma.weeklyRecap.findMany({ include: { songInfo: true, highlights: true } }),
+        weeklyRecaps: () => prisma.weeklyRecap.findMany({ include: RECAP_INCLUDE }),
         achievements: () => prisma.achievement.findMany(),
-        assignments: async () => {
-            const rows = await prisma.assignment.findMany({
-                include: { item: { include: { recurrence: true } } },
-            });
-            return rows.map(flattenSubtype);
-        },
-        deadlines: async () => {
-            const rows = await prisma.deadline.findMany({
-                include: { item: { include: { recurrence: true } } },
-            });
-            return rows.map(flattenSubtype);
-        },
-        socialEvents: async () => {
-            const rows = await prisma.socialEvent.findMany({
-                include: { item: { include: { recurrence: true } }, invitees: true },
-            });
-            return rows.map(flattenSubtype);
-        },
+        assignments: () => findSubtypes('assignment'),
+        deadlines: () => findSubtypes('deadline'),
+        socialEvents: () => findSubtypes('socialEvent', { invitees: true }),
         items: async () => {
             const items = await prisma.item.findMany({ include: ITEM_INCLUDE });
             return items.map(flattenItem);
@@ -263,7 +294,7 @@ const resolvers = {
                 where: {
                     OR: [
                         { startDate: { gte: args.startDate, lte: args.endDate } },
-                        // Multi-day events that overlap the window without starting inside it.
+                        // Multi-day events that started before the window but overlap it.
                         {
                             startDate: { lt: args.startDate },
                             socialEvent: { endDate: { gte: args.startDate } },
@@ -288,44 +319,21 @@ const resolvers = {
                     name: args.input.name,
                     currentStreak: 0,
                     longestStreak: 0,
-                    recurrence: {
-                        create: toRecurrenceCreateData(args.input.recurrence),
-                    },
+                    recurrence: recurrenceCreate(args.input.recurrence),
                 },
-                include: { recurrence: true, completions: true },
+                include: HABIT_INCLUDE,
             });
         },
         createItem: async (_parent, args) => {
             const { type, assignmentDetails, deadlineDetails, socialEventDetails, recurrence, ...itemFields } = args.input;
 
-            const data = {
-                ...itemFields,
-                type,
-                ...(recurrence && { recurrence: { create: toRecurrenceCreateData(recurrence) } }),
-            };
-
-            if (type === 'ASSIGNMENT') {
-                if (!assignmentDetails) throw missingDetails(type, 'assignmentDetails');
-                data.assignment = { create: assignmentDetails };
-            } else if (type === 'DEADLINE') {
-                if (!deadlineDetails) throw missingDetails(type, 'deadlineDetails');
-                data.deadline = { create: deadlineDetails };
-            } else if (type === 'SOCIAL_EVENT') {
-                if (!socialEventDetails) throw missingDetails(type, 'socialEventDetails');
-                data.socialEvent = {
-                    create: {
-                        endDate: socialEventDetails.endDate,
-                        location: socialEventDetails.location,
-                        invitees: socialEventDetails.inviteeIds
-                            ? { connect: socialEventDetails.inviteeIds.map((id) => ({ id })) }
-                            : undefined,
-                    },
-                };
-            }
-            // TASK has no subtype relation -- the base Item row is the whole record.
-
             const result = await prisma.item.create({
-                data,
+                data: {
+                    ...itemFields,
+                    type,
+                    ...(recurrence && { recurrence: recurrenceCreate(recurrence) }),
+                    ...itemDetailsData(type, args.input, 'create'),
+                },
                 include: ITEM_INCLUDE,
             });
 
@@ -338,11 +346,9 @@ const resolvers = {
                     instructor: args.input.instructor,
                     location: args.input.location,
                     icon: args.input.icon,
-                    recurrence: {
-                        create: toRecurrenceCreateData(args.input.recurrence),
-                    },
+                    recurrence: recurrenceCreate(args.input.recurrence),
                 },
-                include: { recurrence: true },
+                include: COURSE_INCLUDE,
             });
         },
         setDayFocus: async (_parent, args) => {
@@ -351,12 +357,12 @@ const resolvers = {
                 return prisma.dayEntry.update({
                     where: { id: existing.id },
                     data: { focus: args.focus },
-                    include: { songInfo: true },
+                    include: DAY_ENTRY_INCLUDE,
                 });
             }
             return prisma.dayEntry.create({
                 data: { date: toDayKey(args.date), focus: args.focus },
-                include: { songInfo: true },
+                include: DAY_ENTRY_INCLUDE,
             });
         },
         createDayEntry: (_parent, args) => {
@@ -369,7 +375,7 @@ const resolvers = {
                         songInfo: { create: args.input.songInfo },
                     }),
                 },
-                include: { songInfo: true },
+                include: DAY_ENTRY_INCLUDE,
             });
         },
         createWeeklyRecap: (_parent, args) => {
@@ -387,16 +393,14 @@ const resolvers = {
                         highlights: { create: args.input.highlights },
                     }),
                 },
-                include: { songInfo: true, highlights: true },
+                include: RECAP_INCLUDE,
             });
         },
         completeHabit: async (_parent, args) => {
-            const habit = await prisma.habit.findUnique({ where: { id: args.habitId } });
-            if (!habit) throw notFound('Habit', args.habitId);
-
+            const habit = await findOrThrow('habit', 'Habit', args.habitId);
             const completedAt = toDayKey(new Date());
 
-            // Marking a quantity-tracked habit complete means it hit its target.
+            // Completing a quantity-tracked habit counts as hitting its target.
             await prisma.habitCompletion.upsert({
                 where: {
                     habitId_completedAt: { habitId: args.habitId, completedAt },
@@ -407,10 +411,29 @@ const resolvers = {
 
             return syncHabitStreaks(args.habitId);
         },
-        updateItemStatus: async (_parent, args) => {
-            const existing = await prisma.item.findUnique({ where: { id: args.id } });
-            if (!existing) throw notFound('Item', args.id);
+        updateItem: async (_parent, args) => {
+            const existing = await findOrThrow('item', 'Item', args.id);
+            const { assignmentDetails, deadlineDetails, socialEventDetails, recurrence, ...itemFields } = args.input;
+            const data = { ...itemFields, ...itemDetailsData(existing.type, args.input, 'update') };
 
+            if (recurrence) {
+                data.recurrence = recurrenceCreate(recurrence);
+            } else if (existing.recurrenceId) {
+                data.recurrence = { disconnect: true };
+            }
+
+            const result = await prisma.$transaction(async (tx) => {
+                const updated = await tx.item.update({ where: { id: args.id }, data, include: ITEM_INCLUDE });
+                if (existing.recurrenceId) {
+                    await tx.recurrence.delete({ where: { id: existing.recurrenceId } });
+                }
+                return updated;
+            });
+
+            return flattenItem(result);
+        },
+        updateItemStatus: async (_parent, args) => {
+            await findOrThrow('item', 'Item', args.id);
             const result = await prisma.item.update({
                 where: { id: args.id },
                 data: { status: args.status },
@@ -419,35 +442,10 @@ const resolvers = {
 
             return flattenItem(result);
         },
-        deleteItem: async (_parent, args) => {
-            const item = await prisma.item.findUnique({ where: { id: args.id } });
-            if (!item) return false;
-
-            await prisma.$transaction(async (tx) => {
-                await tx.item.delete({ where: { id: args.id } });
-                // Item.recurrenceId is SET NULL on delete, so the row would otherwise linger.
-                if (item.recurrenceId) {
-                    await tx.recurrence.delete({ where: { id: item.recurrenceId } });
-                }
-            });
-
-            return true;
-        },
-        deleteCourse: async (_parent, args) => {
-            const course = await prisma.course.findUnique({ where: { id: args.id } });
-            if (!course) return false;
-
-            await prisma.$transaction(async (tx) => {
-                await tx.course.delete({ where: { id: args.id } });
-                await tx.recurrence.delete({ where: { id: course.recurrenceId } });
-            });
-
-            return true;
-        },
+        deleteItem: (_parent, args) => deleteWithRecurrence('item', args.id),
+        deleteCourse: (_parent, args) => deleteWithRecurrence('course', args.id),
         logHabitProgress: async (_parent, args) => {
-            const habit = await prisma.habit.findUnique({ where: { id: args.habitId } });
-            if (!habit) throw notFound('Habit', args.habitId);
-
+            await findOrThrow('habit', 'Habit', args.habitId);
             const completedAt = toDayKey(args.date);
 
             await prisma.habitCompletion.upsert({
@@ -462,18 +460,9 @@ const resolvers = {
         },
     },
     Item: {
-        __resolveType(item) {
-            if (item.type === 'ASSIGNMENT') return 'Assignment';
-            if (item.type === 'DEADLINE') return 'Deadline';
-            if (item.type === 'SOCIAL_EVENT') return 'SocialEvent';
-            if (item.type === 'TASK') return 'Task';
-            return null;
-        },
+        __resolveType: (item) => ITEM_TYPENAMES[item.type] ?? null,
     },
     Habit: {
-        // Read-time correction. Deliberately does not write the corrected value
-        // back -- reads stay side-effect free, and the stored column re-syncs on
-        // the next completeHabit/logHabitProgress.
         currentStreak: (habit) => effectiveCurrentStreak(habit),
     },
     Recurrence: {
@@ -503,7 +492,7 @@ function keysMatch(provided, expected) {
 }
 
 const { url } = await startStandaloneServer(server, {
-    listen: { port: 4001 },
+    listen: { port: Number(process.env.PORT ?? DEFAULT_PORT) },
     context: async ({ req }) => {
         const authHeader = req.headers.authorization ?? '';
         const [scheme, ...rest] = authHeader.split(' ');

@@ -8,6 +8,7 @@ type Mutation {
     createWeeklyRecap(input: CreateWeeklyRecapInput!): WeeklyRecap!
     completeHabit(habitId: ID!): Habit!
     updateItemStatus(id: ID!, status: ItemStatus!): Item!
+    updateItem(id: ID!, input: UpdateItemInput!): Item!
     deleteItem(id: ID!): Boolean!
     deleteCourse(id: ID!): Boolean!
     logHabitProgress(habitId: ID!, date: DateTime!, quantity: Int): Habit!
@@ -43,6 +44,17 @@ input CreateItemInput {
     time: DateTime
     status: ItemStatus!
     type: ItemType!
+    recurrence: CreateRecurrenceInput
+
+    assignmentDetails: CreateAssignmentDetailsInput
+    deadlineDetails: CreateDeadlineDetailsInput
+    socialEventDetails: CreateSocialEventDetailsInput
+}
+
+input UpdateItemInput {
+    name: String!
+    startDate: DateTime!
+    time: DateTime
     recurrence: CreateRecurrenceInput
 
     assignmentDetails: CreateAssignmentDetailsInput
