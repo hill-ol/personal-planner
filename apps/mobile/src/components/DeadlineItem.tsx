@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { colors, typography } from '@/constants/theme';
 import { deadlineCategoryLabel } from '@/constants/itemOptions';
 import type { DeadlineCategory } from '@/generated/schema-types';
@@ -6,16 +6,22 @@ import type { DeadlineCategory } from '@/generated/schema-types';
 type DeadlineItemProps = {
     name: string;
     category: DeadlineCategory;
+    onLongPress: () => void;
 };
 
-export function DeadlineItem({ name, category }: DeadlineItemProps) {
+export function DeadlineItem({ name, category, onLongPress }: DeadlineItemProps) {
     return (
-        <View style={styles.row}>
+        <TouchableOpacity
+            style={styles.row}
+            onLongPress={onLongPress}
+            activeOpacity={0.6}
+            accessibilityHint="Long press to delete"
+        >
             <Text style={styles.text}>{name}</Text>
             <View style={styles.badge}>
                 <Text style={styles.badgeText}>{deadlineCategoryLabel(category)}</Text>
             </View>
-        </View>
+        </TouchableOpacity>
     );
 }
 

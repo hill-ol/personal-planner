@@ -225,6 +225,7 @@ export type Mutation = {
   createItem: Item;
   createPerson: Person;
   createWeeklyRecap: WeeklyRecap;
+  deleteCourse: Scalars['Boolean']['output'];
   deleteItem: Scalars['Boolean']['output'];
   logHabitProgress: Habit;
   setDayFocus: DayEntry;
@@ -264,6 +265,11 @@ export type MutationCreatePersonArgs = {
 
 export type MutationCreateWeeklyRecapArgs = {
   input: CreateWeeklyRecapInput;
+};
+
+
+export type MutationDeleteCourseArgs = {
+  id: Scalars['ID']['input'];
 };
 
 

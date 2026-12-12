@@ -1,7 +1,14 @@
-import { RefreshControl, ScrollView, StyleSheet, Text } from 'react-native';
+import { Alert, RefreshControl, ScrollView, StyleSheet, Text } from 'react-native';
 import { useState } from 'react';
+import * as Haptics from 'expo-haptics';
 import { useMutation, useQuery} from '@apollo/client/react';
-import { DashboardDataDocument, SetDayFocusDocument, UpdateItemStatusDocument } from '@/generated/graphql';
+import {
+    DashboardDataDocument,
+    DeleteCourseDocument,
+    DeleteItemDocument,
+    SetDayFocusDocument,
+    UpdateItemStatusDocument,
+} from '@/generated/graphql';
 import type { ItemType } from '@/generated/schema-types';
 import { TodaysFocusCard } from '@/components/TodaysFocusCard';
 import { TasksCard } from '@/components/TasksCard';
@@ -17,6 +24,8 @@ export default function Dashboard() {
     const [today] = useState(() => toIsoDate(null));
     const { data, loading, error, refetch } = useQuery(DashboardDataDocument, { variables: { today } });
     const [updateItemStatus] = useMutation(UpdateItemStatusDocument);
+    const [deleteItem] = useMutation(DeleteItemDocument);
+    const [deleteCourse] = useMutation(DeleteCourseDocument);
     const [setDayFocus] = useMutation(SetDayFocusDocument, {
         refetchQueries: ['DashboardData'],
         awaitRefetchQueries: true,
@@ -67,6 +76,67 @@ export default function Dashboard() {
         }
     }
 
+    function showDeleteFailed(what: string) {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        Alert.alert(`Couldn't delete ${what}`, 'Check your connection and try again.');
+    }
+
+    function confirmDeleteItem(id: string) {
+        const item = data?.items.find((i) => i.id === id);
+        if (!item) return;
+
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        Alert.alert(`Delete "${item.name}"?`, "This can't be undone.", [
+            { text: 'Cancel', style: 'cancel' },
+            {
+                text: 'Delete',
+                style: 'destructive',
+                onPress: async () => {
+                    try {
+                        await deleteItem({
+                            variables: { id },
+                            optimisticResponse: { deleteItem: true },
+                            update: (cache) => {
+                                cache.evict({ id: cache.identify({ __typename: item.__typename, id }) });
+                                cache.gc();
+                            },
+                        });
+                    } catch {
+                        showDeleteFailed(`"${item.name}"`);
+                    }
+                },
+            },
+        ]);
+    }
+
+    function confirmDeleteCourse(id: string) {
+        const course = data?.courses.find((c) => c.id === id);
+        if (!course) return;
+
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        Alert.alert(`Delete "${course.name}"?`, "Work linked to this course will be kept. This can't be undone.", [
+            { text: 'Cancel', style: 'cancel' },
+            {
+                text: 'Delete',
+                style: 'destructive',
+                onPress: async () => {
+                    try {
+                        await deleteCourse({
+                            variables: { id },
+                            optimisticResponse: { deleteCourse: true },
+                            update: (cache) => {
+                                cache.evict({ id: cache.identify({ __typename: 'Course', id }) });
+                                cache.gc();
+                            },
+                        });
+                    } catch {
+                        showDeleteFailed(`"${course.name}"`);
+                    }
+                },
+            },
+        ]);
+    }
+
     function openAddItem(type: ItemType) {
         setAddItemType(type);
         setAddItemVisible(true);
@@ -98,9 +168,22 @@ export default function Dashboard() {
             <AddCourseModal visible={addCourseVisible} onClose={() => setAddCourseVisible(false)} />
             {toggleError && <Text style={styles.errorBanner}>{toggleError}</Text>}
             <TodaysFocusCard focus={data.dayEntry?.focus || null} onSave={handleSaveFocus} />
-            <TasksCard tasks={tasks} onToggleTask={handleToggleTask} onAdd={() => openAddItem('TASK')} />
-            <CoursesCard courses={data.courses} onAdd={() => setAddCourseVisible(true)} />
-            <DeadlinesCard deadlines={deadlines} onAdd={() => openAddItem('DEADLINE')} />
+            <TasksCard
+                tasks={tasks}
+                onToggleTask={handleToggleTask}
+                onDeleteTask={confirmDeleteItem}
+                onAdd={() => openAddItem('TASK')}
+            />
+            <CoursesCard
+                courses={data.courses}
+                onDeleteCourse={confirmDeleteCourse}
+                onAdd={() => setAddCourseVisible(true)}
+            />
+            <DeadlinesCard
+                deadlines={deadlines}
+                onDeleteDeadline={confirmDeleteItem}
+                onAdd={() => openAddItem('DEADLINE')}
+            />
         </ScrollView>
     );
 }

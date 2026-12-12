@@ -433,6 +433,17 @@ const resolvers = {
 
             return true;
         },
+        deleteCourse: async (_parent, args) => {
+            const course = await prisma.course.findUnique({ where: { id: args.id } });
+            if (!course) return false;
+
+            await prisma.$transaction(async (tx) => {
+                await tx.course.delete({ where: { id: args.id } });
+                await tx.recurrence.delete({ where: { id: course.recurrenceId } });
+            });
+
+            return true;
+        },
         logHabitProgress: async (_parent, args) => {
             const habit = await prisma.habit.findUnique({ where: { id: args.habitId } });
             if (!habit) throw notFound('Habit', args.habitId);

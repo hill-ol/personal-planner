@@ -10,14 +10,15 @@ type Task = {
 type TasksCardProps = {
     tasks: Task[];
     onToggleTask: (id: string) => void;
+    onDeleteTask: (id: string) => void;
     onAdd: () => void;
 };
 
-export function TasksCard({ tasks, onToggleTask, onAdd }: TasksCardProps) {
+export function TasksCard({ tasks, onToggleTask, onDeleteTask, onAdd }: TasksCardProps) {
     return (
         <ListCard title="Tasks" action={{ onPress: onAdd }} gap={16}>
             {tasks.map((task) => (
-                <TaskItem key={task.id} {...task} onToggle={onToggleTask} />
+                <TaskItem key={task.id} {...task} onToggle={onToggleTask} onLongPress={onDeleteTask} />
             ))}
         </ListCard>
     );

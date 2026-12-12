@@ -10,14 +10,20 @@ type Deadline = {
 
 type DeadlinesCardProps = {
     deadlines: Deadline[];
+    onDeleteDeadline: (id: string) => void;
     onAdd: () => void;
 };
 
-export function DeadlinesCard({ deadlines, onAdd }: DeadlinesCardProps) {
+export function DeadlinesCard({ deadlines, onDeleteDeadline, onAdd }: DeadlinesCardProps) {
     return (
         <ListCard title="Deadlines" action={{ onPress: onAdd }} gap={16}>
             {deadlines.map((deadline) => (
-                <DeadlineItem key={deadline.id} name={deadline.name} category={deadline.category} />
+                <DeadlineItem
+                    key={deadline.id}
+                    name={deadline.name}
+                    category={deadline.category}
+                    onLongPress={() => onDeleteDeadline(deadline.id)}
+                />
             ))}
         </ListCard>
     );

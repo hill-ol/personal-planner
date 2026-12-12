@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { colors, typography } from '@/constants/theme';
 
@@ -13,11 +13,17 @@ function isFeatherName(icon: string): icon is FeatherName {
 type CourseItemProps = {
     name: string;
     icon: string;
+    onLongPress: () => void;
 };
 
-export function CourseItem({ name, icon }: CourseItemProps) {
+export function CourseItem({ name, icon, onLongPress }: CourseItemProps) {
     return (
-        <View style={styles.row}>
+        <TouchableOpacity
+            style={styles.row}
+            onLongPress={onLongPress}
+            activeOpacity={0.6}
+            accessibilityHint="Long press to delete"
+        >
             <View style={styles.iconSlot}>
                 {isFeatherName(icon) ? (
                     <Feather name={icon} size={ICON_SIZE} color={colors.primary} />
@@ -28,7 +34,7 @@ export function CourseItem({ name, icon }: CourseItemProps) {
                 )}
             </View>
             <Text style={styles.text}>{name}</Text>
-        </View>
+        </TouchableOpacity>
     );
 }
 

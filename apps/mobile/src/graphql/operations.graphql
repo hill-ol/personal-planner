@@ -40,6 +40,14 @@ mutation CreateCourse($input: CreateCourseInput!) {
     }
 }
 
+mutation DeleteItem($id: ID!) {
+    deleteItem(id: $id)
+}
+
+mutation DeleteCourse($id: ID!) {
+    deleteCourse(id: $id)
+}
+
 mutation UpdateItemStatus($id: ID!, $status: ItemStatus!) {
     updateItemStatus(id: $id, status: $status) {
         __typename
